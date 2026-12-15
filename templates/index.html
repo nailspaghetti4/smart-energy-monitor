@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Energy Monitor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #131c31;
+      --border: #1e293b;
+      --cyan: #38bdf8;
+      --green: #34d399;
+      --yellow: #facc15;
+      --red: #ef4444;
+      --purple: #a78bfa;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 14px; max-width: 720px; margin: auto; }
+
+    /* แถบแจ้งเตือน Overload */
+    .alert-banner {
+      display: none; background: var(--red); color: #fff; text-align: center;
+      padding: 12px; border-radius: 12px; font-weight: bold; margin-bottom: 12px;
+      animation: blink 0.6s infinite alternate;
+    }
+    @keyframes blink { from { opacity: 1; } to { opacity: 0.45; } }
+
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .badge { background: #0f293a; color: var(--cyan); padding: 4px 10px; border-radius: 99px; font-size: 12px; border: 1px solid #1e40af; }
+
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px; margin-bottom: 12px;
+    }
+    .card-title { font-size: 13px; color: var(--muted); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+
+    /* Cyber Gauge */
+    .gauge-wrap { text-align: center; position: relative; }
+    svg.gauge { width: 100%; max-width: 310px; height: auto; overflow: visible; }
+    .watt-readout { font-size: 40px; font-weight: 800; margin-top: -28px; color: var(--cyan); transition: color 0.2s; }
+    .sub-info { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    /* KPI 4 กล่อง */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .kpi-val { font-size: 24px; font-weight: 700; }
+    .kpi-unit { font-size: 13px; color: var(--muted); margin-left: 3px; }
+
+    /* Controls & Inputs */
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    input, select, button {
+      background: #0b1120; color: var(--text); border: 1px solid #334155;
+      padding: 7px 10px; border-radius: 8px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.btn-reset { background: #1e293b; color: #f87171; border-color: #7f1d1d; }
+    button.btn-sound { background: #1e293b; color: var(--cyan); }
+
+    canvas { width: 100%; height: 140px; display: block; }
+    #qrcode { background: #fff; padding: 10px; border-radius: 10px; display: inline-block; margin-top: 8px; }
+    .qr-box { text-align: center; }
+  </style>
+</head>
+<body>
+
+  <div id="alertBanner" class="alert-banner">⚠️ แจ้งเตือน! ใช้กำลังไฟฟ้าเกินพิกัดที่กำหนด (OVERLOAD)</div>
+
+  <div class="topbar">
+    <div><strong>⚡ Smart Energy Monitor</strong></div>
+    <div style="display:flex; gap:6px; align-items:center;">
+      <span class="badge" id="midpointBadge">Midpoint: 512</span>
+      <span class="badge" style="color:var(--green);">● LIVE (0.5s)</span>
+    </div>
+  </div>
+
+  <!-- มาตรวัด Cyber Gauge -->
+  <div class="card gauge-wrap">
+    <div class="card-title">
+      <span>⚡ มาตรวัดกำลังไฟฟ้าเรียลไทม์ (0.5s)</span>
+      <button class="btn-sound" id="soundBtn" onclick="toggleSound()">🔇 เปิดเสียงเตือน</button>
+    </div>
+    <svg class="gauge" viewBox="0 0 260 150">
+      <path d="M 20 130 A 110 110 0 0 1 240 130" fill="none" stroke="#1e293b" stroke-width="18" stroke-linecap="round" />
+      <path id="gaugeArc" d="M 20 130 A 110 110 0 0 1 240 130" fill="none" stroke="#38bdf8" stroke-width="18"
+            stroke-linecap="round" stroke-dasharray="345.57" stroke-dashoffset="345.57" />
+      <line id="gaugeNeedle" x1="130" y1="130" x2="130" y2="35" stroke="#f8fafc" stroke-width="3.5" stroke-linecap="round"
+            transform="rotate(-90 130 130)" />
+      <circle cx="130" cy="130" r="7" fill="#0b1120" stroke="#38bdf8" stroke-width="3" />
+    </svg>
+    <div class="watt-readout" id="wattText">0.0 W</div>
+    <div class="sub-info">
+      สเกลสูงสุด: <span id="maxScaleLabel">1120</span> W | จุดเตือน: <span id="limitLabel" style="color:var(--red);font-weight:bold;">800</span> W
+    </div>
+    <div class="row" style="justify-content:center; margin-top:10px;">
+      <label style="font-size:12px; color:var(--muted);">ตั้งค่าจุดเตือน (W):</label>
+      <input type="number" id="limitInput" value="800" min="50" max="2200" style="width:85px;" onchange="updateLimits()" />
+      <button class="btn-reset" onclick="resetSession()">↺ รีเซ็ตค่า</button>
+    </div>
+  </div>
+
+  <!-- 4 KPI Cards -->
+  <div class="grid-2">
+    <div class="kpi">
+      <div class="kpi-label">กระแสไฟฟ้า (Current)</div>
+      <div class="kpi-val" style="color:var(--cyan);"><span id="currentVal">0.00</span><span class="kpi-unit">A</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">กำลังไฟสูงสุด (Peak Surge)</div>
+      <div class="kpi-val" style="color:var(--yellow);"><span id="peakVal">0.0</span><span class="kpi-unit">W</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">หน่วยไฟฟ้าสะสม (Energy)</div>
+      <div class="kpi-val" style="color:var(--green);"><span id="energyVal">0.00000</span><span class="kpi-unit">kWh</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">ค่าไฟฟ้าเรียลไทม์ (Live Bill)</div>
+      <div class="kpi-val" style="color:var(--purple);"><span id="liveBillVal">0.0000</span><span class="kpi-unit">บาท</span></div>
+    </div>
+  </div>
+
+  <!-- โหมดคาดการณ์ค่าไฟ 30 วัน -->
+  <div class="card">
+    <div class="card-title">
+      <span>📊 คำนวณค่าไฟ 2 รูปแบบ (เวลาเปิดจริง: <strong id="timerText" style="color:var(--text);">00:00:00</strong>)</span>
+    </div>
+    <div class="row">
+      <label style="font-size:12px;">เรทค่าไฟ:</label>
+      <select id="tariffMode">
+        <option value="flat">คงที่ 4.40 บาท/หน่วย</option>
+        <option value="progressive">อัตราก้าวหน้า กฟน./กฟภ. (+Ft & VAT 7%)</option>
+      </select>
+      <label style="font-size:12px;">เปิดวันละ (ชม.):</label>
+      <input type="number" id="hoursPerDay" value="8" min="1" max="24" style="width:65px;" />
+    </div>
+    <div style="margin-top:10px; font-size:14px; color:var(--muted);">
+      คาดการณ์ค่าไฟ 30 วัน (หากเปิดโหลดนี้ต่อเนื่อง):
+      <strong id="monthlyBillVal" style="color:var(--yellow); font-size:18px;">0.00 บาท</strong>
+      (<span id="monthlyKwhVal">0.00</span> หน่วย/เดือน)
+    </div>
+  </div>
+
+  <!-- กราฟย้อนหลัง 60 วินาที -->
+  <div class="card">
+    <div class="card-title"><span>📈 กราฟคลื่นพลังงานย้อนหลัง 60 วินาที</span></div>
+    <canvas id="powerChart" width="660" height="140"></canvas>
+  </div>
+
+  <!-- QR Code ดูสดผ่านมือถือ -->
+  <div class="card qr-box">
+    <div style="font-weight:600; margin-bottom:4px;">📱 สแกนดูสดผ่านมือถือ</div>
+    <div id="tunnelStatus" style="font-size:12px; color:var(--yellow);">⏳ กำลังสร้างลิงก์ออนไลน์ Cloudflare...</div>
+    <div id="qrcode"></div>
+    <div id="tunnelLinkText" style="font-size:11px; color:var(--muted); margin-top:6px; word-break:break-all;"></div>
+  </div>
+
+  <script>
+    let soundEnabled = false;
+    let audioCtx = null;
+    let lastAlarmTime = 0;
+    let currentTunnelUrl = "";
+    const ARC_LEN = 345.57;
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      if (soundEnabled && !audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      document.getElementById("soundBtn").textContent = soundEnabled ? "🔊 เปิดเสียงเตือนแล้ว" : "🔇 เปิดเสียงเตือน";
+    }
+
+    function playSiren() {
+      if (!soundEnabled || !audioCtx) return;
+      const now = Date.now();
+      if (now - lastAlarmTime < 900) return;
+      lastAlarmTime = now;
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(750, audioCtx.currentTime);
+      osc.frequency.linearRampToValueAtTime(1150, audioCtx.currentTime + 0.35);
+      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.45);
+    }
+
+    function calcBill(kwh, mode) {
+      if (mode === "flat") return kwh * 4.40;
+      // อัตราก้าวหน้าบ้านอยู่อาศัย + ค่าบริการ 24.62 + Ft 0.3972 + VAT 7%
+      let base = 24.62;
+      if (kwh <= 150) {
+        base += kwh * 3.2484;
+      } else if (kwh <= 400) {
+        base += (150 * 3.2484) + ((kwh - 150) * 4.2218);
+      } else {
+        base += (150 * 3.2484) + (250 * 4.2218) + ((kwh - 400) * 4.4217);
+      }
+      const ft = kwh * 0.3972;
+      return (base + ft) * 1.07;
+    }
+
+    function formatTime(sec) {
+      const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+      const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+      const s = String(sec % 60).padStart(2, "0");
+      return `${h}:${m}:${s}`;
+    }
+
+    function updateLimits() {
+      const limit = parseFloat(document.getElementById("limitInput").value) || 800;
+      document.getElementById("limitLabel").textContent = limit;
+      document.getElementById("maxScaleLabel").textContent = Math.round(limit * 1.4);
+    }
+
+    function drawChart(history, limit) {
+      const canvas = document.getElementById("powerChart");
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const maxVal = Math.max(limit * 1.2, ...history, 100);
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 3; i++) {
+        const y = (h / 4) * i;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.5;
+      history.forEach((val, idx) => {
+        const x = (idx / (history.length - 1)) * w;
+        const y = h - (val / maxVal) * (h - 16) - 8;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function resetSession() {
+      await fetch("/api/reset", { method: "POST" });
+    }
+
+    async function fetchTelemetry() {
+      try {
+        const res = await fetch("/api/data");
+        const data = await res.json();
+
+        const watts = data.watts;
+        const limit = parseFloat(document.getElementById("limitInput").value) || 800;
+        const maxScale = limit * 1.4;
+        const ratio = Math.min(watts / maxScale, 1);
+
+        // สีสถานะ Gauge (ฟ้า -> เหลือง -> แดง)
+        let color = "#38bdf8";
+        if (watts >= limit) color = "#ef4444";
+        else if (watts >= limit * 0.75) color = "#facc15";
+
+        const arc = document.getElementById("gaugeArc");
+        arc.style.stroke = color;
+        arc.style.strokeDashoffset = ARC_LEN * (1 - ratio);
+
+        const deg = -90 + (ratio * 180);
+        document.getElementById("gaugeNeedle").setAttribute("transform", `rotate(${deg} 130 130)`);
+
+        const wattEl = document.getElementById("wattText");
+        wattEl.textContent = `${watts.toFixed(1)} W`;
+        wattEl.style.color = color;
+
+        // แจ้งเตือน Overload
+        const banner = document.getElementById("alertBanner");
+        if (watts >= limit) {
+          banner.style.display = "block";
+          playSiren();
+        } else {
+          banner.style.display = "none";
+        }
+
+        // อัปเดต KPI และเวลา
+        document.getElementById("currentVal").textContent = data.current.toFixed(2);
+        document.getElementById("peakVal").textContent = data.peak_surge.toFixed(1);
+        document.getElementById("energyVal").textContent = data.energy_kwh.toFixed(5);
+        document.getElementById("midpointBadge").textContent = `Midpoint: ${data.midpoint}`;
+        document.getElementById("timerText").textContent = formatTime(data.elapsed_seconds);
+
+        // คำนวณค่าไฟ 2 รูปแบบ
+        const mode = document.getElementById("tariffMode").value;
+        const hrs = parseFloat(document.getElementById("hoursPerDay").value) || 8;
+        const liveBill = data.energy_kwh * 4.40;
+        const monthlyKwh = (watts / 1000.0) * hrs * 30;
+        const monthlyBill = monthlyKwh > 0 ? calcBill(monthlyKwh, mode) : 0;
+
+        document.getElementById("liveBillVal").textContent = liveBill.toFixed(4);
+        document.getElementById("monthlyKwhVal").textContent = monthlyKwh.toFixed(2);
+        document.getElementById("monthlyBillVal").textContent = `${monthlyBill.toFixed(2)} บาท`;
+
+        drawChart(data.history, limit);
+
+        // อัปเดต QR Code ของ Cloudflare Tunnel
+        if (data.tunnel_url && data.tunnel_url !== currentTunnelUrl) {
+          currentTunnelUrl = data.tunnel_url;
+          document.getElementById("tunnelStatus").innerHTML = `<span style="color:#34d399;">🌐 ออนไลน์ (สแกนผ่าน 4G/5G ได้)</span>`;
+          document.getElementById("tunnelLinkText").textContent = currentTunnelUrl;
+          const qrBox = document.getElementById("qrcode");
+          qrBox.innerHTML = "";
+          new QRCode(qrBox, { text: currentTunnelUrl, width: 140, height: 140 });
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    setInterval(fetchTelemetry, 500);
+    fetchTelemetry();
+  </script>
+</body>
+</html>
